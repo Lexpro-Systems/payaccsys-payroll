@@ -184,6 +184,40 @@ app.panel.ListPayruns = function (config) {
         statusPanel.focus();
     }
 
+    // Function to open the send transactions to payaccsys payments status modal
+    function openSendTransactionsStatusModal(payrunId, response) {
+        var statusModal = new lx.component.ModalWindow({
+            margin: '40px',
+            maxWidth: '1300px',
+            maxHeight: '100%'
+        });
+
+        var statusPanel = new app.panel.PaymentsIntegratedStatus({
+            renderTo: statusModal.getContainer(),
+            show: true,
+            payrunId: payrunId,
+            response: response,
+
+            onCancel: function () {
+                app.route.popState();
+            }
+        });
+
+        statusModal.addEventListener('destroy', function () {
+            statusPanel.destroy();
+        });
+
+        app.route.pushState({
+            modal: statusModal
+        }, function (state) {
+            state.modal.destroy();
+        });
+
+        statusModal.show();
+        statusPanel.focus();
+    }
+
+
 
     //
     // PUBLIC FUNCTIONS
@@ -443,6 +477,7 @@ app.panel.ListPayruns = function (config) {
             { name: '<i class="fas fa-fw fa-wallet" style="margin: 0px 15px 0px 0px;"></i>Send Payslips to Spendl Wallet', value: 'send_to_wallet' },
             { name: '<i class="fas fa-fw fa-eye" style="margin: 0px 15px 0px 0px;"></i>View Spendl Wallet Status', value: 'view_wallet_status' },
             { name: '<i class="fas fa-fw fa-paper-plane" style="margin: 0px 15px 0px 0px;"></i>Send Transactions to Payaccsys Payments', value: 'send_to_payments' },
+            { name: '<i class="fas fa-fw fa-eye" style="margin: 0px 15px 0px 0px;"></i>View Transactions to Payments Status', value: 'view_transaction_status' },
             // {name: '<i class="fas fa-fw fa-external-link-alt" style="margin: 0px 15px 0px 0px;"></i>Post to Lexpro Accounting', value: 'lexpro_post'},
             { name: '<i class="fas fa-fw fa-file-export" style="margin: 0px 15px 0px 0px;"></i>Bank Payments Export', value: 'bank_payments_export' },
             { name: '<i class="fas fa-fw fa-undo" style="margin: 0px 15px 0px 0px;"></i>Undo Processing', value: 'undo_processing' },
@@ -991,26 +1026,57 @@ app.panel.ListPayruns = function (config) {
                 activePanel.focus();
         }
 
-        //Create if add a menu option, else remove.
-        // else if (clickEvent.value === 'view_transaction_status') {
+        //Temporary for testing; Remove if menu option is not required.
+        else if (clickEvent.value === 'view_transaction_status') {
 
-        //     var payrun = payrunsGrid.getRow(clickEvent.rowIndex);
+            var payrun = payrunsGrid.getRow(clickEvent.rowIndex);
 
-        //     // Has the payrun not been processed?
-        //     if (payrun.isProcessed !== 'Yes') {
-        //         new lx.component.Messagebox({
-        //             title: 'Send Transactions to Payaccsys Payments',
-        //             message: 'The transactions cannot be sent because the specified payrun has not been processed.'
-        //         });
-        //         return;
-        //     }
+            // Has the payrun not been processed?
+            if (payrun.isProcessed !== 'Yes') {
+                new lx.component.Messagebox({
+                    title: 'View Transactions to Payaccsys Payments Status',
+                    message: 'The transactions have not been sent because the specified payrun has not been processed.'
+                });
+                return;
+            }
 
-        //     var payrunId = parseInt(
-        //         payrunsGrid.getRow(clickEvent.rowIndex).id
-        //     );
+            var payrunId = parseInt(
+                payrunsGrid.getRow(clickEvent.rowIndex).id
+            );
 
-        //     openSendTransactionsModal(payrunId);
-        // }
+            var temporaryResponse={
+                batchDescription: 'Test Payrun',
+                status: '2 of 3 Payments Scheduled',
+                batchReference: 'BA123',
+                availableBalance: 1000.00,
+                totalPayments: -300.00,
+                totalFees: -20.00,
+                totalDeductions: -320.00,
+                summary: {
+                    submitted: 3,
+                    returned: 3
+                },
+                warnings: [],
+                payments: [
+                    {
+                        uniqueReference: 'EMP001',
+                        employeeName: 'Test',
+                        employeeSurname: 'Employee',
+                        supplierCode: 'SUP001',
+                        status: 'Success',
+                        paymentReference: 'PT4235',
+                        payslipId: 123,
+                        amount: -300.00,
+                        fee: -20.00,
+                        product: 'Same Day Clearance',
+                        message: null
+                    }
+                ]
+            };
+
+            //Pass temporary data, to test status panel.
+            openSendTransactionsStatusModal(payrunId, temporaryResponse);
+        }
 
         else if (clickEvent.value === 'lexpro_post') {
             // Has the payrun not been processed?

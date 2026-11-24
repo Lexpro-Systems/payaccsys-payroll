@@ -158,9 +158,6 @@ app.panel.PaymentsIntegratedStatus = function(config) {
         confirmDestroy = false;
         payrunId = compConfig.payrunId;
         responseResult = compConfig.response;
-
-        // Validate and load provider response data into the grid
-        displayResponse(responseResult);
         
         // Create root element
         el = lx.createElement('DIV', {
@@ -270,9 +267,7 @@ app.panel.PaymentsIntegratedStatus = function(config) {
             }
         });
 
-        createResponseField(batchSettingsEl, 'Batch Description', responseResult.batchDescription, '300px');
-
-        createResponseField(batchSettingsEl, 'Status', responseResult.status, '260px');
+        createResponseField(batchSettingsEl, 'Batch Description', responseResult.batchDescription, '270px');
 
         createResponseField(batchSettingsEl, 'Batch Reference', responseResult.batchReference, '180px');
 
@@ -287,6 +282,8 @@ app.panel.PaymentsIntegratedStatus = function(config) {
         createResponseField(batchSettingsEl, 'Submitted', responseResult.summary ? responseResult.summary.submitted : null, '120px');
 
         createResponseField(batchSettingsEl, 'Returned', responseResult.summary ? responseResult.summary.returned : null, '120px');
+
+        createResponseField(batchSettingsEl, 'Status', responseResult.status, '270px');
 
         var warningText = Array.isArray(responseResult.warnings) && responseResult.warnings.length > 0 ? responseResult.warnings.join(' ') : 'None';
 
@@ -340,10 +337,13 @@ app.panel.PaymentsIntegratedStatus = function(config) {
                 {dataIndex: 'payslipId', name: 'Payslip ID', width: '120px'},
                 {dataIndex: 'amount', name: 'Nett Pay Amount', width: '120px'},
                 {dataIndex: 'fee', name: 'Fee', width: '130px'},
-                {dataIndex: 'product', name: 'Service Type', width: '140px'},
+                {dataIndex: 'product', name: 'Service Type', width: '150px'},
                 {dataIndex: 'message', name: 'Failure Reason', width:'180px'}
             ]
         });
+
+        // Validate and load provider response data into the grid
+        displayResponse(responseResult);
         
         //
         // BUTTON CONTAINER SECTION
