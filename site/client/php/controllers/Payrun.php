@@ -12356,7 +12356,7 @@ class Payrun extends Controller
 
             $amountCents = (int)round(((float)$sqlRow['nett_income']) * 100);
             $employeeCode = trim((string)$sqlRow['employee_code']);
-            $uniqueReference = 'EM' . $employeeCode;
+            $uniqueReference = $employeeCode;
 
             $transactions[] = [
                 'payslipId' => (int)$sqlRow['payslip_id'],
@@ -12520,6 +12520,45 @@ class Payrun extends Controller
         ];
     }
 
+    // Loads an employee's existing Payments Integrated supplier mapping.
+    private function loadPaymentsIntegratedSupplier(int $employeeId, $db): array
+    {
+        $sqlQuery =
+            'SELECT id, employee_id, unique_reference, supplier_code, supplier_type ' .
+            'FROM payments_integrated_suppliers ' .
+            'WHERE employee_id = $1;';
+
+        $sqlResult = $db->paramQuery($sqlQuery, [$employeeId]);
+
+        if (!$sqlResult->isValid()) {
+            return [
+                'ok' => false,
+                'error' => 'Unable to load the Payments Integrated supplier information.'
+            ];
+        }
+
+        if ($sqlResult->getRowCount() === 0) {
+            return [
+                'ok' => true,
+                'found' => false,
+                'supplier' => null
+            ];
+        }
+
+        if ($sqlResult->getRowCount() !== 1) {
+            return [
+                'ok' => false,
+                'error' => 'Multiple Payments Integrated supplier mappings were found for one employee.'
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'found' => true,
+            'supplier' => $sqlResult->fetchAssociative()
+        ];
+    }
+
     // Loads the payrun data and returns the structured payments integrated payloads.
     private function buildPaymentsIntegratedPayloads(int $payrunId, array $batchSettings, array $user, $db): array
     {
@@ -12586,6 +12625,44 @@ class Payrun extends Controller
             $employeeSurname = trim((string)$transaction['employeeSurname']);
             $employeeEmail = isset($transaction['emailAddress']) ? trim((string)$transaction['emailAddress']) : '';
             $uniqueReference = trim((string)$transaction['uniqueReference']);
+
+            $employeeId = (int)$transaction['employeeId'];
+            $supplierResult = $this->loadPaymentsIntegratedSupplier($employeeId, $db);
+
+            if ($supplierResult['ok'] !== true) {
+                return $supplierResult;
+            }
+
+            $supplierCode = null;
+            $supplierType = null;
+
+            if ($supplierResult['found'] === true) {
+                $storedSupplier = $supplierResult['supplier'];
+
+                $storedUniqueReference = trim((string)$storedSupplier['unique_reference']);
+
+                //Each employee must have one unique referene. The stord reference must match the one to be sent to avoid creating duplicate suppliers for the same employee.
+                if (!hash_equals($storedUniqueReference, $uniqueReference)) {
+                    return [
+                        'ok' => false,
+                        'error' =>
+                            'The stored Payments Integrated supplier reference does not ' .
+                            'match employee code \'' . $employeeCode . '\'.'
+                    ];
+                }
+
+                $supplierCode = trim((string)$storedSupplier['supplier_code']);
+                $supplierType = trim((string)$storedSupplier['supplier_type']);
+
+                if ($supplierCode === '' || $supplierType === '') {
+                    return [
+                        'ok' => false,
+                        'error' =>
+                            'The stored Payments Integrated supplier mapping for employee ' .
+                            'code \'' . $employeeCode . '\' is incomplete.'
+                    ];
+                }
+            }
 
             $payment = [
                 'uniqueReference' => $uniqueReference,
