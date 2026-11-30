@@ -12641,7 +12641,7 @@ class Payrun extends Controller
 
                 $storedUniqueReference = trim((string)$storedSupplier['unique_reference']);
 
-                //Each employee must have one unique referene. The stord reference must match the one to be sent to avoid creating duplicate suppliers for the same employee.
+                //Each employee must have one unique referene. The stored reference must match the one to be sent to avoid creating duplicate suppliers for the same employee on provider's side.
                 if (!hash_equals($storedUniqueReference, $uniqueReference)) {
                     return [
                         'ok' => false,
@@ -12666,7 +12666,7 @@ class Payrun extends Controller
 
             $payment = [
                 'uniqueReference' => $uniqueReference,
-                'supplierType' => '',
+                'supplierType' => $supplierType,
                 'name' => $employeeFullNames,
                 'lastName' => $employeeSurname,
                 'bank' => (string)$transaction['bankName'],
@@ -12689,11 +12689,13 @@ class Payrun extends Controller
 
             $paymentContexts[$paymentCustom] = [
                 'payslipId' => $payslipId,
-                'employeeId' => (int)$transaction['employeeId'],
+                'employeeId' => $employeeId,
                 'employeeCode' => $employeeCode,
                 'employeeName' => $employeeFullNames,
                 'employeeSurname' => $employeeSurname,
-                'uniqueReference' => $uniqueReference
+                'uniqueReference' => $uniqueReference,
+                'supplierCode' => $supplierCode,
+                'supplierType' => $supplierType
             ];
         }
 
@@ -13102,6 +13104,422 @@ class Payrun extends Controller
             'warnings' => $warnings
         ];
     }
+
+    // Stores one validated Payments Integrated batch response.
+    private function storePaymentsIntegratedBatch(int $payrunId, array $responseResult, $db): array {
+        $batchStatus = isset($responseResult['status']) ? trim((string)$responseResult['status']) : '';
+
+        $batchReference = isset($responseResult['batchReference']) ? trim((string)$responseResult['batchReference']) : '';
+
+        if ($payrunId <= 0 || $batchStatus === '' || $batchReference === '') {
+            return [
+                'ok' => false,
+                'error' => 'Complete Payments Integrated batch information is required.'
+            ];
+        }
+
+        $sqlQuery =
+            'INSERT INTO payments_integrated_batches (' .
+            'payrun_id, batch_status, batch_reference, created_on' .
+            ') VALUES (' .
+            '$1, $2, $3, CURRENT_TIMESTAMP' .
+            ') RETURNING id;';
+
+        $sqlResult = $db->paramQuery($sqlQuery, [$payrunId, $batchStatus, $batchReference]);
+
+        if (!$sqlResult->isValid() || $sqlResult->getRowCount() !== 1) {
+            return [
+                'ok' => false,
+                'error' => 'Unable to store the Payments Integrated batch response.'
+            ];
+        }
+
+        $batchRow = $sqlResult->fetchAssociative();
+
+        if ($batchRow === false || !isset($batchRow['id'])) {
+            return [
+                'ok' => false,
+                'error' => 'The Payments Integrated batch insert returned no batch ID.'
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'batchId' => (int)$batchRow['id']
+        ];
+    }
+
+    // Stores a new supplier mapping or confirms an identical existing mapping.
+    private function storePaymentsIntegratedSupplier(
+        int $employeeId,
+        string $uniqueReference,
+        string $supplierCode,
+        string $supplierType,
+        $db
+    ): array {
+        $uniqueReference = trim($uniqueReference);
+        $supplierCode = trim($supplierCode);
+        $supplierType = trim($supplierType);
+
+        if (
+            $employeeId <= 0 ||
+            $uniqueReference === '' ||
+            $supplierCode === '' ||
+            $supplierType === ''
+        ) {
+            return [
+                'ok' => false,
+                'error' => 'Complete Payments Integrated supplier information is required.'
+            ];
+        }
+
+        /*
+        * Check every unique identifier so that a conflicting mapping produces a
+        * controlled error rather than being silently overwritten.
+        */
+        $sqlQuery =
+            'SELECT id, employee_id, unique_reference, supplier_code, supplier_type ' .
+            'FROM payments_integrated_suppliers ' .
+            'WHERE employee_id = $1 ' .
+            'OR unique_reference = $2 ' .
+            'OR supplier_code = $3;';
+
+        $sqlResult = $db->paramQuery($sqlQuery, [
+            $employeeId,
+            $uniqueReference,
+            $supplierCode
+        ]);
+
+        if (!$sqlResult->isValid()) {
+            return [
+                'ok' => false,
+                'error' => 'Unable to validate the Payments Integrated supplier mapping.'
+            ];
+        }
+
+        if ($sqlResult->getRowCount() > 0) {
+            if ($sqlResult->getRowCount() !== 1) {
+                return [
+                    'ok' => false,
+                    'error' => 'Conflicting Payments Integrated supplier mappings were found.'
+                ];
+            }
+
+            $supplierRow = $sqlResult->fetchAssociative();
+
+            $mappingMatches =
+                (int)$supplierRow['employee_id'] === $employeeId &&
+                (string)$supplierRow['unique_reference'] === $uniqueReference &&
+                (string)$supplierRow['supplier_code'] === $supplierCode &&
+                (string)$supplierRow['supplier_type'] === $supplierType;
+
+            if (!$mappingMatches) {
+                return [
+                    'ok' => false,
+                    'error' =>
+                        'The returned supplier information conflicts with an ' .
+                        'existing Payments Integrated supplier mapping.'
+                ];
+            }
+
+            return [
+                'ok' => true,
+                'supplierId' => (int)$supplierRow['id'],
+                'created' => false
+            ];
+        }
+
+        $sqlQuery =
+            'INSERT INTO payments_integrated_suppliers (' .
+            'employee_id, unique_reference, supplier_code, supplier_type' .
+            ') VALUES (' .
+            '$1, $2, $3, $4' .
+            ') RETURNING id;';
+
+        $sqlResult = $db->paramQuery($sqlQuery, [
+            $employeeId,
+            $uniqueReference,
+            $supplierCode,
+            $supplierType
+        ]);
+
+        if (!$sqlResult->isValid() || $sqlResult->getRowCount() !== 1) {
+            return [
+                'ok' => false,
+                'error' => 'Unable to store the Payments Integrated supplier mapping.'
+            ];
+        }
+
+        $supplierRow = $sqlResult->fetchAssociative();
+
+        if ($supplierRow === false || !isset($supplierRow['id'])) {
+            return [
+                'ok' => false,
+                'error' => 'The supplier insert returned no supplier ID.'
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'supplierId' => (int)$supplierRow['id'],
+            'created' => true
+        ];
+    }
+
+    // Stores one safely correlated Payments Integrated payment result.
+private function storePaymentsIntegratedResult(
+    int $batchId,
+    int $payslipId,
+    ?int $supplierId,
+    array $paymentResult,
+    $db
+): array {
+    $uniqueReference = isset($paymentResult['uniqueReference'])
+        ? trim((string)$paymentResult['uniqueReference'])
+        : '';
+
+    $paymentStatus = isset($paymentResult['status'])
+        ? trim((string)$paymentResult['status'])
+        : '';
+
+    if (
+        $batchId <= 0 ||
+        $payslipId <= 0 ||
+        $uniqueReference === '' ||
+        $paymentStatus === ''
+    ) {
+        return [
+            'ok' => false,
+            'error' => 'Complete correlated payment-result information is required.'
+        ];
+    }
+
+    $sqlQuery =
+        'INSERT INTO payments_integrated_results (' .
+        'batch_id, payslip_id, supplier_id, returned_unique_reference, ' .
+        'returned_supplier_code, payment_status, payment_reference, amount, ' .
+        'message, product_service_type' .
+        ') VALUES (' .
+        '$1, $2, $3, $4, $5, $6, $7, $8, $9, $10' .
+        ') RETURNING id;';
+
+    $sqlResult = $db->paramQuery($sqlQuery, [
+        $batchId,
+        $payslipId,
+        $supplierId,
+        $uniqueReference,
+        isset($paymentResult['supplierCode'])
+            ? $paymentResult['supplierCode']
+            : null,
+        $paymentStatus,
+        isset($paymentResult['paymentReference'])
+            ? $paymentResult['paymentReference']
+            : null,
+        isset($paymentResult['amount'])
+            ? $paymentResult['amount']
+            : null,
+        isset($paymentResult['message'])
+            ? $paymentResult['message']
+            : null,
+        isset($paymentResult['product'])
+            ? $paymentResult['product']
+            : null
+    ]);
+
+    if (!$sqlResult->isValid() || $sqlResult->getRowCount() !== 1) {
+        return [
+            'ok' => false,
+            'error' => 'Unable to store a Payments Integrated payment result.'
+        ];
+    }
+
+    $resultRow = $sqlResult->fetchAssociative();
+
+    if ($resultRow === false || !isset($resultRow['id'])) {
+        return [
+            'ok' => false,
+            'error' => 'The payment-result insert returned no result ID.'
+        ];
+    }
+
+    return [
+        'ok' => true,
+        'paymentResultId' => (int)$resultRow['id']
+    ];
+}
+
+// Stores a validated Payments Integrated response as one database transaction.
+private function persistPaymentsIntegratedResponse(
+    int $payrunId,
+    array $payloadResult,
+    array $responseResult,
+    $db
+): array {
+    if (!isset($responseResult['ok']) || $responseResult['ok'] !== true) {
+        return [
+            'ok' => false,
+            'error' => 'An invalid Payments Integrated response cannot be persisted.'
+        ];
+    }
+
+    $paymentContexts =
+        isset($payloadResult['paymentContexts']) &&
+        is_array($payloadResult['paymentContexts'])
+            ? $payloadResult['paymentContexts']
+            : [];
+
+    $paymentResults =
+        isset($responseResult['payments']) &&
+        is_array($responseResult['payments'])
+            ? $responseResult['payments']
+            : [];
+
+    if (!$db->startTransaction()) {
+        return [
+            'ok' => false,
+            'error' => 'Unable to start the Payments Integrated persistence transaction.'
+        ];
+    }
+
+    /*
+     * Prevent two concurrent responses from creating competing supplier
+     * mappings before either transaction commits.
+     */
+    $lockResult = $db->paramQuery(
+        'LOCK TABLE payments_integrated_suppliers ' .
+        'IN SHARE ROW EXCLUSIVE MODE;',
+        []
+    );
+
+    if (!$lockResult->isValid()) {
+        $db->rollbackTransaction();
+
+        return [
+            'ok' => false,
+            'error' => 'Unable to lock the Payments Integrated supplier mappings.'
+        ];
+    }
+
+    $batchStoreResult = $this->storePaymentsIntegratedBatch(
+        $payrunId,
+        $responseResult,
+        $db
+    );
+
+    if ($batchStoreResult['ok'] !== true) {
+        $db->rollbackTransaction();
+        return $batchStoreResult;
+    }
+
+    $batchId = (int)$batchStoreResult['batchId'];
+    $storedResultCount = 0;
+    $skippedResultCount = 0;
+
+    foreach ($paymentResults as $paymentResult) {
+        /*
+         * Never connect an uncorrelated provider result to a local payslip.
+         */
+        if (
+            !is_array($paymentResult) ||
+            !isset($paymentResult['matched']) ||
+            $paymentResult['matched'] !== true ||
+            !isset($paymentResult['uniqueReferenceMatches']) ||
+            $paymentResult['uniqueReferenceMatches'] !== true ||
+            !isset($paymentResult['payslipId']) ||
+            (int)$paymentResult['payslipId'] <= 0 ||
+            !isset($paymentResult['custom'])
+        ) {
+            $skippedResultCount++;
+            continue;
+        }
+
+        $custom = trim((string)$paymentResult['custom']);
+
+        $paymentContext =
+            isset($paymentContexts[$custom]) &&
+            is_array($paymentContexts[$custom])
+                ? $paymentContexts[$custom]
+                : null;
+
+        if ($paymentContext === null) {
+            $skippedResultCount++;
+            continue;
+        }
+
+        $supplierId = null;
+
+        /*
+         * A permanent supplier mapping is created only from a successful,
+         * fully correlated payment response containing a supplier code.
+         */
+        if (
+            isset($paymentResult['canPersist']) &&
+            $paymentResult['canPersist'] === true
+        ) {
+            /*
+             * Use a stored confirmed supplier type when one exists. For the
+             * initial testing phase, use the local placeholder "employee".
+             * This value is never added to the provider response.
+             */
+            $supplierType =
+                isset($paymentContext['supplierType']) &&
+                trim((string)$paymentContext['supplierType']) !== ''
+                    ? trim((string)$paymentContext['supplierType'])
+                    : 'employee';
+
+            $supplierStoreResult = $this->storePaymentsIntegratedSupplier(
+                (int)$paymentContext['employeeId'],
+                (string)$paymentResult['uniqueReference'],
+                (string)$paymentResult['supplierCode'],
+                $supplierType,
+                $db
+            );
+
+            if ($supplierStoreResult['ok'] !== true) {
+                $db->rollbackTransaction();
+                return $supplierStoreResult;
+            }
+
+            $supplierId = (int)$supplierStoreResult['supplierId'];
+        }
+
+        /*
+         * Correlated failed payments are stored as well. Their supplier_id can
+         * remain null while their returned reference, code, status and message
+         * are retained.
+         */
+        $resultStoreResult = $this->storePaymentsIntegratedResult(
+            $batchId,
+            (int)$paymentResult['payslipId'],
+            $supplierId,
+            $paymentResult,
+            $db
+        );
+
+        if ($resultStoreResult['ok'] !== true) {
+            $db->rollbackTransaction();
+            return $resultStoreResult;
+        }
+
+        $storedResultCount++;
+    }
+
+    if (!$db->commitTransaction()) {
+        $db->rollbackTransaction();
+
+        return [
+            'ok' => false,
+            'error' => 'Unable to commit the Payments Integrated response.'
+        ];
+    }
+
+    return [
+        'ok' => true,
+        'batchId' => $batchId,
+        'storedResultCount' => $storedResultCount,
+        'skippedResultCount' => $skippedResultCount
+    ];
+}
 
     // Reusable helper for sending JSON POST requests and preserving the HTTP response
     private function sendJsonPostRequest(string $url, array $payload, array $additionalHeaders = []): array {
