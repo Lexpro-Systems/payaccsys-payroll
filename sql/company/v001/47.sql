@@ -61,11 +61,11 @@ ON wallet_histories(idempotency_key);
 CREATE TABLE IF NOT EXISTS payments_integrated_suppliers
 (
     id                  SERIAL PRIMARY KEY,
-    employee_id         INTEGER NOT NULL
-                        REFERENCES employees(id),
+    employee_id         INTEGER NOT NULL REFERENCES employees(id),
     unique_reference    VARCHAR NOT NULL,
-    supplier_code       VARCHAR NOT NULL,
+    supplier_code       VARCHAR,
     supplier_type       VARCHAR NOT NULL,
+    created_on          TIMESTAMP WITHOUT TIME ZONE NOT NULL,
 
     CONSTRAINT payments_integrated_suppliers_employee_uq
         UNIQUE (employee_id),
@@ -81,33 +81,55 @@ CREATE TABLE IF NOT EXISTS payments_integrated_suppliers
 CREATE TABLE IF NOT EXISTS payments_integrated_batches
 (
     id                  SERIAL PRIMARY KEY,
-    payrun_id           INTEGER NOT NULL
-                        REFERENCES payruns(id),
-    batch_status        VARCHAR NOT NULL,
+    payrun_id           INTEGER NOT NULL REFERENCES payruns(id),
+
+     -- Submitted values
+    batch_description   VARCHAR NOT NULL,
+    payment_date        DATE NOT NULL,
+    payee_reference     VARCHAR NOT NULL,
+    payment_option      VARCHAR NOT NULL,
+
+    -- Local processing state
+    local_status        VARCHAR NOT NULL,
+
+    -- Returned values
+    provider_status     VARCHAR,
     batch_reference     VARCHAR,
-    created_on          TIMESTAMP WITHOUT TIME ZONE NOT NULL
+
+    created_on          TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+    responded_on        TIMESTAMP WITHOUT TIME ZONE
 );
 
---PAYMENT RESULTS TABLE
-CREATE TABLE IF NOT EXISTS payments_integrated_results
+--BATCH PAYMENTS TABLE
+CREATE TABLE IF NOT EXISTS payments_integrated_batch_payments
 (
     id                      SERIAL PRIMARY KEY,
-    batch_id                INTEGER NOT NULL
-                            REFERENCES payments_integrated_batches(id),
-    payslip_id              INTEGER NOT NULL
-                            REFERENCES payslips(id),
-    supplier_id             INTEGER
-                            REFERENCES payments_integrated_suppliers(id),
-    returned_unique_reference VARCHAR NOT NULL,
-    returned_supplier_code  VARCHAR,
-    payment_status          VARCHAR NOT NULL,
+    batch_id                INTEGER NOT NULL REFERENCES payments_integrated_batches(id),
+    payslip_id              INTEGER NOT NULL REFERENCES payslips(id),
+    supplier_id             INTEGER NOT NULL REFERENCES payments_integrated_suppliers(id),
+
+    -- Submitted values
+    custom                  VARCHAR NOT NULL,
+    amount                  NUMERIC(15,2) NOT NULL,
+
+    -- Local processing state
+    local_status            VARCHAR NOT NULL,
+
+    -- Returned values
+    payment_status          VARCHAR,
     payment_reference       VARCHAR,
-    amount                  NUMERIC(15,2),
+    returned_amount         NUMERIC(15,2),
     message                 VARCHAR,
     product_service_type    VARCHAR,
 
-    CONSTRAINT payments_integrated_results_batch_payslip_uq
-        UNIQUE (batch_id, payslip_id)
+    created_on                  TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+    responded_on                TIMESTAMP WITHOUT TIME ZONE,
+
+    CONSTRAINT payments_integrated_batch_payments_batch_payslip_uq
+        UNIQUE (batch_id, payslip_id),
+
+    CONSTRAINT payments_integrated_batch_payments_batch_custom_uq
+        UNIQUE (batch_id, custom)
 );
 
 --INDEX SECTION
@@ -118,15 +140,14 @@ CREATE INDEX IF NOT EXISTS payments_integrated_batches_reference_idx
 ON payments_integrated_batches(batch_reference)
 WHERE batch_reference IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS payments_integrated_results_payslip_id_idx
-ON payments_integrated_results(payslip_id);
+CREATE INDEX IF NOT EXISTS payments_integrated_batch_payments_payslip_id_idx
+ON payments_integrated_batch_payments(payslip_id);
 
-CREATE INDEX IF NOT EXISTS payments_integrated_results_supplier_id_idx
-ON payments_integrated_results(supplier_id)
-WHERE supplier_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS payments_integrated_batch_payments_supplier_id_idx
+ON payments_integrated_batch_payments(supplier_id);
 
-CREATE INDEX IF NOT EXISTS payments_integrated_results_payment_reference_idx
-ON payments_integrated_results(payment_reference)
+CREATE INDEX IF NOT EXISTS payments_integrated_batch_payments_payment_reference_idx
+ON payments_integrated_batch_payments(payment_reference)
 WHERE payment_reference IS NOT NULL;
 
 
